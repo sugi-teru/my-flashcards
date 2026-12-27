@@ -1,0 +1,854 @@
+
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>My Flashcards</title>
+<style>
+body {
+  font-family: sans-serif;
+  background: #f3f4f6;
+  margin: 0;
+  padding: 20px 15px;
+  text-align: center;
+  color: #333;
+}
+select, input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 12px;
+  margin: 6px 0;
+  font-size: 16px;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+}
+button {
+  border: none;
+  border-radius: 9px;
+  padding: 12px 16px;
+  margin: 5px;
+  font-size: 15px;
+  cursor: pointer;
+}
+.card, .panel {
+  background: white;
+  max-width: 420px;
+  margin: 18px auto;
+  padding: 22px;
+  border-radius: 15px;
+  box-shadow: 0 3px 12px #00000012;
+}
+.card {
+  min-height: 150px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  cursor: pointer;
+}
+.card p {
+  font-size: 24px;
+  font-weight: bold;
+  overflow-wrap: anywhere;
+}
+.main { background: #333; color: white; }
+.add { background: #d1fae5; }
+.delete { background: #fee2e2; }
+.edit { background: #dbeafe; }
+.review { background: #dbeafe; }
+.rating {
+  background: #f3f4f6;
+  min-width: 90px;
+}
+.mastered { background: #fef3c7; }
+.tag {
+  display: inline-block;
+  background: #e5e7eb;
+  padding: 5px 10px;
+  border-radius: 20px;
+  margin: 3px;
+  font-size: 13px;
+}
+#ratingArea {
+  max-width: 420px;
+  margin: auto;
+}
+#masteredList {
+  text-align: left;
+}
+.masteredItem {
+  background: #f9fafb;
+  padding: 10px;
+  margin: 8px 0;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+small {
+  color: #666;
+}
+</style>
+</head>
+
+<body>
+<h1>My Flashcards</h1>
+
+<div class="panel">
+  <h2>学習状況</h2>
+  <p id="dueCount"></p>
+  <p id="masteredCount"></p>
+  <button class="review" onclick="startReview()">今日の復習を始める</button>
+  <button onclick="showMastered()">習得済みカードを管理</button>
+</div>
+
+<div class="panel">
+  <h2>デッキ管理</h2>
+  <select id="deckSelect" onchange="changeDeck()"></select>
+  <p id="deckCount"></p>
+  <input id="deckName" placeholder="新しいデッキ名">
+  <button class="add" onclick="addDeck()">デッキを作成</button>
+  <button class="delete" onclick="deleteDeck()">このデッキを削除</button>
+</div>
+
+<div class="panel">
+  <h2>タグで絞り込み</h2>
+  <select id="tagFilter" onchange="changeFilter()">
+    <option value="">すべてのカード</option>
+  </select>
+</div>
+
+<p id="modeLabel"></p>
+<button id="exitReviewButton" onclick="exitReview()" hidden>
+    復習を終了して通常画面に戻る
+</button>
+<p id="counter"></p>
+
+<div class="card" onclick="flipCard()">
+  <p id="cardText"></p>
+  <div id="cardTags"></div>
+  <small id="cardSide">クリックで答えを見る</small>
+</div>
+
+<button class="main" onclick="flipCard()">答えを見る</button>
+<button onclick="nextCard()">次のカード</button>
+<br>
+<button class="edit" onclick="startEdit()">このカードを編集</button>
+<button class="delete" onclick="deleteCard()">このカードを削除</button>
+<button class="mastered" id="restoreButton" onclick="restoreCard()" hidden>
+  習得済みを解除
+</button>
+
+<div id="ratingArea" hidden>
+  <h3>どれくらい覚えていた？</h3>
+  <button class="rating" onclick="rateCard('again')">もう一度</button>
+  <button class="rating" onclick="rateCard('hard')">難しい</button>
+  <button class="rating" onclick="rateCard('normal')">普通</button>
+  <button class="rating" onclick="rateCard('easy')">簡単</button>
+  <button class="mastered" onclick="rateCard('mastered')">楽勝</button>
+</div>
+
+<div class="panel">
+  <h2 id="formTitle">カードを追加</h2>
+  <input id="frontInput" placeholder="問題を入力">
+  <input id="backInput" placeholder="答えを入力">
+  <input id="tagsInput" placeholder="タグ（カンマ区切り）">
+  <button class="add" id="saveButton" onclick="saveCard()">カードを登録</button>
+  <button onclick="cancelEdit()" id="cancelButton" hidden>編集をキャンセル</button>
+</div>
+
+<div class="panel" id="masteredPanel" hidden>
+  <h2>習得済みカード</h2>
+  <p>復習対象から外したカードの一覧だよ。</p>
+  <div id="masteredList"></div>
+  <button onclick="hideMastered()">閉じる</button>
+</div>
+
+<script>
+const savedDecks = localStorage.getItem("myDecks");
+
+let decks;
+
+if (savedDecks) {
+  decks = JSON.parse(savedDecks);
+} else {
+  const oldCards = JSON.parse(localStorage.getItem("myCards")) || [];
+  decks = [{
+    id: Date.now(),
+    name: "最初のデッキ",
+    cards: oldCards
+  }];
+}
+
+// 古いカードにも新しい情報を追加する
+decks.forEach(deck => {
+  deck.cards.forEach(card => {
+    if (!Array.isArray(card.tags)) card.tags = [];
+    if (typeof card.mastered !== "boolean") card.mastered = false;
+    if (!Array.isArray(card.history)) card.history = [];
+    if (typeof card.interval !== "number") card.interval = 0;
+    if (card.dueDate === undefined) card.dueDate = null;
+  });
+});
+
+let currentDeckId = decks[0].id;
+let current = 0;
+let showingAnswer = false;
+let editingIndex = null;
+let selectedTag = "";
+let reviewMode = false;
+let masteredOnly = false;
+
+// 今日の日付を YYYY-MM-DD 形式で取得
+function todayString() {
+  const date = new Date();
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+// 今日から指定日数後の日付を取得
+function dateAfter(days) {
+  const date = new Date();
+  date.setDate(date.getDate() + days);
+
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+
+  return `${y}-${m}-${d}`;
+}
+
+function getDeck() {
+  return decks.find(d => d.id === currentDeckId);
+}
+
+// 復習期限が来ているカードか判定
+function isDue(card) {
+  if (card.mastered) return false;
+  if (!card.dueDate) return true;
+  return card.dueDate <= todayString();
+}
+
+function getDueCards() {
+  return getDeck().cards.filter(card => isDue(card));
+}
+
+function getVisibleCards() {
+  let cards = getDeck().cards;
+
+  if (selectedTag) {
+    cards = cards.filter(card => card.tags.includes(selectedTag));
+  }
+
+  if (masteredOnly) {
+    cards = cards.filter(card => card.mastered);
+  } else if (reviewMode) {
+    cards = cards.filter(card => isDue(card));
+  }
+
+  return cards;
+}
+
+function save() {
+  localStorage.setItem("myDecks", JSON.stringify(decks));
+}
+
+function renderStatus() {
+  const due = getDeck().cards.filter(card => isDue(card)).length;
+  const mastered = getDeck().cards.filter(card => card.mastered).length;
+
+  document.getElementById("dueCount").textContent =
+    `今日の復習：${due}枚`;
+
+  document.getElementById("masteredCount").textContent =
+    `習得済み：${mastered}枚`;
+}
+
+function renderDecks() {
+  const select = document.getElementById("deckSelect");
+  select.innerHTML = "";
+
+  decks.forEach(deck => {
+    const option = document.createElement("option");
+    option.value = deck.id;
+    option.textContent = deck.name;
+    select.appendChild(option);
+  });
+
+  select.value = currentDeckId;
+  document.getElementById("deckCount").textContent =
+    `このデッキのカード：${getDeck().cards.length}枚`;
+}
+
+function renderTagFilter() {
+  const filter = document.getElementById("tagFilter");
+  const tags = [...new Set(
+    getDeck().cards.flatMap(card => card.tags)
+  )];
+
+  filter.innerHTML = '<option value="">すべてのカード</option>';
+
+  tags.forEach(tag => {
+    const option = document.createElement("option");
+    option.value = tag;
+    option.textContent = tag;
+    filter.appendChild(option);
+  });
+
+  if (tags.includes(selectedTag)) {
+    filter.value = selectedTag;
+  } else {
+    selectedTag = "";
+    filter.value = "";
+  }
+}
+
+function changeDeck() {
+  currentDeckId = Number(document.getElementById("deckSelect").value);
+  current = 0;
+  selectedTag = "";
+  reviewMode = false;
+  masteredOnly = false;
+  showingAnswer = false;
+  cancelEdit();
+  updateCard();
+}
+
+function changeFilter() {
+  selectedTag = document.getElementById("tagFilter").value;
+  current = 0;
+  showingAnswer = false;
+  updateCard();
+}
+
+function addDeck() {
+  const name = document.getElementById("deckName").value.trim();
+
+  if (!name) {
+    alert("デッキ名を入力してください");
+    return;
+  }
+
+  if (decks.some(d => d.name === name)) {
+    alert("同じ名前のデッキがあります");
+    return;
+  }
+
+  const newDeck = {
+    id: Date.now(),
+    name,
+    cards: []
+  };
+
+  decks.push(newDeck);
+  currentDeckId = newDeck.id;
+  current = 0;
+  selectedTag = "";
+  reviewMode = false;
+  masteredOnly = false;
+
+  document.getElementById("deckName").value = "";
+  save();
+  updateCard();
+}
+
+function deleteDeck() {
+  if (decks.length <= 1) {
+    alert("最後のデッキは削除できません");
+    return;
+  }
+
+  if (!confirm(`「${getDeck().name}」とそのカードを削除しますか？`)) return;
+
+  decks = decks.filter(d => d.id !== currentDeckId);
+  currentDeckId = decks[0].id;
+  current = 0;
+  selectedTag = "";
+  reviewMode = false;
+  masteredOnly = false;
+  cancelEdit();
+
+  save();
+  updateCard();
+}
+
+function updateCard() {
+  const cards = getVisibleCards();
+  const text = document.getElementById("cardText");
+  const side = document.getElementById("cardSide");
+  const tagArea = document.getElementById("cardTags");
+
+  renderDecks();
+  renderTagFilter();
+  renderStatus();
+
+  document.getElementById("modeLabel").textContent =
+    masteredOnly ? "習得済みカード一覧" :
+    reviewMode ? "今日の復習モード" : "通常モード";
+    document.getElementById("exitReviewButton").hidden=!reviewMode;
+
+  document.getElementById("ratingArea").hidden =
+    !(reviewMode && showingAnswer && cards.length > 0);
+
+  document.getElementById("restoreButton").hidden =
+    !(cards.length > 0 && cards[current]?.mastered);
+
+  if (cards.length === 0) {
+    text.textContent = masteredOnly
+      ? "習得済みカードはありません"
+      : reviewMode
+        ? "今日の復習は終了！"
+        : "カードがありません";
+
+    side.textContent = "カードを追加するか、表示モードを変更してください";
+    tagArea.innerHTML = "";
+    document.getElementById("counter").textContent = "0枚";
+    document.getElementById("ratingArea").hidden = true;
+    document.getElementById("restoreButton").hidden = true;
+    return;
+  }
+
+  if (current >= cards.length) current = cards.length - 1;
+
+  const card = cards[current];
+
+  text.textContent = showingAnswer ? card.back : card.front;
+  side.textContent = showingAnswer
+    ? "答え"
+    : "問題（クリックで答えを見る）";
+
+  if (card.mastered) {
+    side.textContent += " ・習得済み";
+  }
+
+  tagArea.innerHTML = "";
+  card.tags.forEach(tag => {
+    const span = document.createElement("span");
+    span.className = "tag";
+    span.textContent = tag;
+    tagArea.appendChild(span);
+  });
+
+  document.getElementById("counter").textContent =
+    `${current + 1} / ${cards.length} 枚`;
+}
+
+function flipCard() {
+
+  if (getVisibleCards().length === 0) return;
+
+  showingAnswer = !showingAnswer;
+
+  updateCard();
+
+}
+
+function nextCard() {
+
+  const cards = getVisibleCards();
+
+  if (cards.length === 0) return;
+
+  current = (current + 1) % cards.length;
+
+  showingAnswer = false;
+
+  cancelEdit();
+
+  updateCard();
+
+}
+
+// 今日の復習を開始
+
+function startReview() {
+
+  masteredOnly = false;
+
+  reviewMode = true;
+
+  current = 0;
+
+  showingAnswer = false;
+
+  cancelEdit();
+
+  if (getVisibleCards().length === 0) {
+
+    alert("今日の復習カードはありません！");
+
+  }
+
+  updateCard();
+
+}
+
+// 通常モードに戻る
+
+function exitReview() {
+
+  reviewMode = false;
+
+  current = 0;
+
+  showingAnswer = false;
+
+  updateCard();
+
+}
+
+// 復習結果を保存する
+
+function rateCard(rating) {
+
+  const cards = getVisibleCards();
+
+  if (cards.length === 0) return;
+
+  const card = cards[current];
+
+  const today = todayString();
+
+  let interval = 0;
+
+  if (rating === "again") interval = 1;
+
+  if (rating === "hard") interval = 2;
+
+  if (rating === "normal") interval = 4;
+
+  if (rating === "easy") interval = 7;
+
+  card.history.push({
+
+    date: today,
+
+    rating: rating,
+
+    interval: interval
+
+  });
+
+  if (rating === "mastered") {
+
+    card.mastered = true;
+
+    card.dueDate = null;
+
+  } else {
+
+    card.interval = interval;
+
+    card.dueDate = dateAfter(interval);
+
+  }
+
+  save();
+
+  // 次の復習カードへ
+
+  showingAnswer = false;
+
+  current = 0;
+
+  updateCard();
+
+  if (getVisibleCards().length === 0) {
+
+    alert("今日の復習は終了！お疲れさま！");
+
+  }
+
+}
+
+// 習得済みカードの一覧を表示
+
+function showMastered() {
+
+  masteredOnly = true;
+
+  reviewMode = false;
+
+  current = 0;
+
+  showingAnswer = false;
+
+  document.getElementById("masteredPanel").hidden = false;
+
+  renderMasteredList();
+
+  updateCard();
+
+  document.getElementById("masteredPanel").scrollIntoView({
+
+    behavior: "smooth",
+
+    block: "start"
+
+  });
+
+}
+
+function hideMastered() {
+
+  masteredOnly = false;
+
+  document.getElementById("masteredPanel").hidden = true;
+
+  current = 0;
+
+  updateCard();
+
+}
+
+function renderMasteredList() {
+
+  const list = document.getElementById("masteredList");
+
+  list.innerHTML = "";
+
+  const cards = getDeck().cards;
+
+  cards.forEach((card, index) => {
+
+    if (!card.mastered) return;
+
+    const item = document.createElement("div");
+
+    item.className = "masteredItem";
+
+    const title = document.createElement("strong");
+
+    title.textContent = card.front;
+
+    const restore = document.createElement("button");
+
+    restore.textContent = "復習に戻す";
+
+    restore.onclick = () => {
+
+      card.mastered = false;
+
+      card.dueDate = null;
+
+      card.interval = 0;
+
+      save();
+
+      renderMasteredList();
+
+      updateCard();
+
+    };
+
+    item.appendChild(title);
+
+    item.appendChild(document.createElement("br"));
+
+    item.appendChild(restore);
+
+    list.appendChild(item);
+
+  });
+
+  if (!list.hasChildNodes()) {
+
+    list.textContent = "習得済みカードはありません";
+
+  }
+
+}
+
+// 習得済みを解除
+
+function restoreCard() {
+
+  const cards = getVisibleCards();
+
+  if (cards.length === 0) return;
+
+  const card = cards[current];
+
+  card.mastered = false;
+
+  card.dueDate = null;
+
+  card.interval = 0;
+
+  save();
+
+  current = 0;
+
+  showingAnswer = false;
+
+  updateCard();
+
+}
+
+function saveCard() {
+
+  const front = document.getElementById("frontInput").value.trim();
+
+  const back = document.getElementById("backInput").value.trim();
+
+  const tags = document.getElementById("tagsInput").value
+
+    .split(",")
+
+    .map(tag => tag.trim())
+
+    .filter((tag, index, array) => tag && array.indexOf(tag) === index);
+
+  if (!front || !back) {
+
+    alert("問題と答えの両方を入力してください");
+
+    return;
+
+  }
+
+  const cards = getDeck().cards;
+
+  if (editingIndex !== null) {
+
+    const oldCard = cards[editingIndex];
+
+    // 復習履歴などは残して、問題・答え・タグだけ変更
+
+    cards[editingIndex] = {
+
+      ...oldCard,
+
+      front,
+
+      back,
+
+      tags
+
+    };
+
+    current = getVisibleCards().findIndex(
+
+      card => card === cards[editingIndex]
+
+    );
+
+    if (current < 0) current = 0;
+
+  } else {
+
+    cards.push({
+
+      front,
+
+      back,
+
+      tags,
+
+      mastered: false,
+
+      history: [],
+
+      interval: 0,
+
+      dueDate: null
+
+    });
+
+    current = getVisibleCards().length - 1;
+
+  }
+
+  showingAnswer = false;
+
+  cancelEdit();
+
+  save();
+
+  updateCard();
+
+}
+
+function startEdit() {
+
+  const cards = getVisibleCards();
+
+  if (cards.length === 0) return;
+
+  const card = cards[current];
+
+  editingIndex = getDeck().cards.indexOf(card);
+
+  document.getElementById("frontInput").value = card.front;
+
+  document.getElementById("backInput").value = card.back;
+
+  document.getElementById("tagsInput").value = card.tags.join(", ");
+
+  document.getElementById("formTitle").textContent = "カードを編集";
+
+  document.getElementById("saveButton").textContent = "変更を保存";
+
+  document.getElementById("cancelButton").hidden = false;
+
+  document.getElementById("frontInput").scrollIntoView({
+
+    behavior: "smooth",
+
+    block: "center"
+
+  });
+
+}
+
+function cancelEdit() {
+
+  editingIndex = null;
+
+  document.getElementById("frontInput").value = "";
+
+  document.getElementById("backInput").value = "";
+
+  document.getElementById("tagsInput").value = "";
+
+  document.getElementById("formTitle").textContent = "カードを追加";
+
+  document.getElementById("saveButton").textContent = "カードを登録";
+
+  document.getElementById("cancelButton").hidden = true;
+
+}
+
+function deleteCard() {
+
+  const cards = getVisibleCards();
+
+  if (cards.length === 0) return;
+
+  if (!confirm("このカードを削除しますか？")) return;
+
+  const originalIndex = getDeck().cards.indexOf(cards[current]);
+
+  getDeck().cards.splice(originalIndex, 1);
+
+  current = Math.min(current, getVisibleCards().length - 1);
+
+  showingAnswer = false;
+
+  cancelEdit();
+
+  save();
+
+  updateCard();
+
+}
+
+save();
+
+updateCard();
+
+</script>
+
+</body>
+
+</html>
